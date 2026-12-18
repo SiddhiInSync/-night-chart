@@ -1,0 +1,46 @@
+Steps: open chart, read inline script points (label, bucket, PNG data URI); decode PNG (zlib+filters), sample 5x7 glyph cells (scale 3, pitch 18px), map to digits, check round(v/5000)==bucket.
+Chart URL: <your chart URL from the exam page>
+
+import re,json,base64,zlib,struct
+s=open('chart/inline_script_0.js').read()
+pts=json.loads(re.search(r'points":(\[.*?\])\}',s).group(1)) if False else json.loads(re.search(r'=(\{"type".*?\]\});',s,re.S).group(1))['points']
+def dec(u):
+    d=base64.b64decode(u.split(',')[1]);p=8;idat=b''
+    while p<len(d):
+        n,t=struct.unpack('>I4s',d[p:p+8]);c=d[p+8:p+8+n];p+=12+n
+        if t==b'IHDR':w,h,bd,ct=struct.unpack('>IIBB',c[:10])
+        if t==b'PLTE':pal=c
+        if t==b'IDAT':idat+=c
+    raw=zlib.decompress(idat);bpp=max(1,bd*(3 if ct==2 else 1)//8) if bd>=8 else 1
+    stride=(w*bd*{3:1,2:3,0:1,6:4}[ct]+7)//8;bpp=max(1,bd*{3:1,2:3,0:1,6:4}[ct]//8)
+    rows=[];prev=bytearray(stride);i=0
+    for y in range(h):
+        f=raw[i];r=bytearray(raw[i+1:i+1+stride]);i+=1+stride
+        for x in range(stride):
+            a=r[x-bpp] if x>=bpp else 0;b=prev[x];c=prev[x-bpp] if x>=bpp else 0
+            if f==1:r[x]=(r[x]+a)&255
+            elif f==2:r[x]=(r[x]+b)&255
+            elif f==3:r[x]=(r[x]+(a+b)//2)&255
+            elif f==4:
+                pa=abs(b-c);pb=abs(a-c);pc=abs(a+b-2*c)
+                r[x]=(r[x]+(a if pa<=pb and pa<=pc else b if pb<=pc else c))&255
+        rows.append(r);prev=r
+    return w,h,bd,ct,rows
+for p in pts[:2]:
+    w,h,bd,ct,rows=dec(p['image']);print(w,h,bd,ct)
+    for r in rows:print(''.join('#' if v else '.' for v in r[:w]) if bd==8 else r[:w//8+1].hex())
+print("=====")
+F={'0':["01110","10001","10011","10101","11001","10001","01110"],'1':["00100","01100","00100","00100","00100","00100","01110"],'2':["01110","10001","00001","00010","00100","01000","11111"],'3':["11110","00001","00001","01110","00001","00001","11110"],'4':["00010","00110","01010","10010","11111","00010","00010"],'5':["11111","10000","10000","11110","00001","00001","11110"],'6':["01110","10000","10000","11110","10001","10001","01110"],'7':["11111","00001","00010","00100","01000","01000","01000"],'8':["01110","10001","10001","01110","10001","10001","01110"],'9':["01110","10001","10001","01111","00001","00001","01110"]}
+seen={}
+res={}
+for p in pts:
+    w,h,bd,ct,rows=dec(p['image']);s=''
+    for g in range(5):
+        x0=3+g*18
+        cell=tuple(''.join('1' if rows[6+3*r+1][x0+3*c+1]==0 else '0' for c in range(5)) for r in range(7))
+        m=[d for d,t in F.items() if tuple(t)==cell]
+        if not m:
+            print(p['label'],g);print('\n'.join(cell));s+='?'
+        else:s+=m[0]
+    res[p['label']]=s;print(p['label'],s,p['bucket'],round(int(s)/5000) if '?' not in s else '')
+json.dump({"assignment":"04c472c556b1d7b8fcee12d8","values":{k:int(v) for k,v in res.items()}},open('report.json','w'))
